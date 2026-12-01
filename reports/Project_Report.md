@@ -5,7 +5,7 @@
 **Degree Programme:** Bachelor of Technology in Computer Science & Engineering (Semester 5)  
 **Department:** Department of Computer Science & Engineering, The NorthCap University  
 **Academic Term:** End-Term Evaluation 2026  
-**Student Roll No:** 23CSU001  
+**Student Roll No:** 24csu337  
 **Project Architecture Reference:** Brainmentors `mlops-starter` Production ML Blueprint  
 
 ---
