@@ -1,283 +1,743 @@
-# Machine Learning-Based User Authentication Using Keystroke Dynamics
+Machine Learning-Based User Authentication Using Keystroke Dynamics
 
-**Course:** CSL236 – Introduction to Artificial Intelligence & Machine Learning  
-**Programme:** B.Tech CSE, Semester 5, The NorthCap University  
-**Student Roll No:** 23CSU001  
-**Project Title:** Machine Learning-Based User Authentication Using Keystroke Dynamics  
-**Reference Architecture:** Brainmentors `mlops-starter` Production Architecture  
-**Enrolled User:** Subject `s002` (Class 1 = Genuine, Class 0 = Impostor)  
-**Evaluation Protocol:** 3-Way Temporal Split (Sessions 1–3 Train, Session 4 Validation/EER Calibration, Sessions 5–8 Holdout Test; Strictly Paired Model-Threshold Serialization)
+A machine learning-based behavioral biometric authentication system that analyzes typing patterns to distinguish an enrolled user from impostors.
 
----
+GitHub Repository: keystroke-dynamics-authentication
 
-## 1. Project Overview & Motivation
+1. Project Overview
 
-Passwords are still the most common way to secure accounts, but they have major weaknesses: people reuse them, write them down, or can be watched while typing them (shoulder surfing). 
+Traditional password authentication verifies what a user types, but does not examine how the password is typed. Passwords can be stolen, reused, shared or observed through shoulder surfing.
 
-**Keystroke dynamics** adds a behavioral biometric layer on top of a normal password. Instead of just checking *what* password was typed, it measures *how* the user typed it:
-* **Hold Time ($H$):** How long each key is held down before releasing it.
-* **Flight Time ($DD$ and $UD$):** The latency between releasing one key and pressing the next, or between two consecutive keypresses.
+Keystroke dynamics introduces a behavioral biometric layer by analyzing the timing patterns associated with typing.
 
-In this project, we built a complete, production-ready machine learning service that authenticates an enrolled user (`s002`) typing the password `.tie5Roanl`. The system validates incoming keystroke timings against a 31-feature data contract, passes them through a standardized pipeline, and makes an authentication decision based on an **Equal Error Rate (EER)** tuned threshold.
+This project develops a machine learning authentication prototype that evaluates whether a submitted keystroke timing pattern resembles that of an enrolled user.
 
-### Academic Integrity & Tool Disclosure
-As required by university evaluation guidelines, this project reflects my own conceptual understanding, implementation, and experimental analysis. AI coding assistants were used for code structuring, debugging assistance, and formatting documentation. All data analysis, mathematical reasoning, model comparisons, and viva explanations have been verified and mastered by the author.
+The system uses the CMU Keystroke Dynamics Benchmark and focuses on enrolled subject s002.
 
----
+Class 1: Genuine user (s002)
 
-## 2. Dataset & Structure
+Class 0: Impostor (other subjects)
 
-* **Dataset:** Carnegie Mellon University (CMU) Keystroke Dynamics Benchmark (`DSL-StrongPasswordData.csv`).
-* **Source:** Killourhy, K. S., & Maxion, R. A. (2009). *Comparing Anomaly-Detection Algorithms for Keystroke Dynamics*. IEEE/IFIP DSN. [DOI: 10.1109/DSN.2009.5270346](https://doi.org/10.1109/DSN.2009.5270346).
-* **Dataset Size:** 20,400 rows and 34 columns.
-* **Subjects:** 51 participants, each typing the 10-character password `.tie5Roanl` 400 times.
-* **Sessions:** Each participant completed 8 separate sessions (50 repetitions per session), spaced at least 24 hours apart to capture natural day-to-day rhythm changes.
-* **Data Quality:** Exactly 0 missing values and 0 duplicate rows across all 20,400 rows.
+Fixed password: .tie5Roanl
 
----
+Input features: 31 keystroke timing measurements
 
-## 3. Data Contract (The 31 Timing Features)
+Production classifier: Random Forest
 
-To prevent bad or corrupted data from entering the machine learning model, we defined a strict data contract. Every feature has an allowed numerical range grounded in typing physiology:
+Backend: FastAPI
 
-| # | Feature Name | Type | Allowed Range (s) | Physical Meaning & Observations |
-|---|---|---|---|---|
-| 1 | `H.period` | float | `0.001 – 3.000` | Hold time for `.`. Initial baseline dwell time. |
-| 2 | `DD.period.t` | float | `0.001 – 30.000` | Keydown-to-Keydown interval between `.` and `t`. |
-| 3 | `UD.period.t` | float | `-1.000 – 30.000` | Keyup-to-Keydown from `.` to `t`. Negative when key `t` is pressed before releasing `.`. |
-| 4 | `H.t` | float | `0.001 – 3.000` | Hold time for key `t`. Strong ANOVA discriminative feature ($F > 150$). |
-| 5 | `DD.t.i` | float | `0.001 – 30.000` | Keydown-to-Keydown latency from `t` to `i` (left-to-right hand). |
-| 6 | `UD.t.i` | float | `-1.000 – 30.000` | Keyup-to-Keydown interval from `t` to `i`. Frequent key rollover. |
-| 7 | `H.i` | float | `0.001 – 3.000` | Hold time for key `i`. Very consistent across repetitions. |
-| 8 | `DD.i.e` | float | `0.001 – 30.000` | Keydown-to-Keydown latency from `i` to `e` (right-to-left hand). |
-| 9 | `UD.i.e` | float | `-1.000 – 30.000` | Keyup-to-Keydown from `i` to `e`. Has the highest rollover count in dataset (4,811 negative values). |
-| 10 | `H.e` | float | `0.001 – 3.000` | Hold time for vowel key `e`. Fast, habitual keystroke. |
-| 11 | `DD.e.five` | float | `0.001 – 30.000` | Keydown-to-Keydown from `e` to digit `5`. Captures reach to the number row. |
-| 12 | `UD.e.five` | float | `-1.000 – 30.000` | Keyup-to-Keydown transition from home row to number row. |
-| 13 | `H.five` | float | `0.001 – 3.000` | Hold time for digit `5`. |
-| 14 | `DD.five.Shift.r` | float | `0.001 – 30.000` | Transition latency from digit `5` to `Shift.r`. Bi-manual coordination marker. |
-| 15 | `UD.five.Shift.r` | float | `-1.000 – 30.000` | Keyup-to-Keydown interval preparing for capitalization shift. |
-| 16 | `H.Shift.r` | float | `0.001 – 3.000` | Hold time for right shift key. **Most discriminative feature in dataset** ($F > 280$). |
-| 17 | `DD.Shift.r.o` | float | `0.001 – 30.000` | Keydown-to-Keydown latency holding shift while pressing `o`. |
-| 18 | `UD.Shift.r.o` | float | `-1.000 – 30.000` | Keyup-to-Keydown interval for shifted character entry. |
-| 19 | `H.o` | float | `0.001 – 3.000` | Hold time for capital letter `o`. |
-| 20 | `DD.o.a` | float | `0.001 – 30.000` | Transition latency from right hand `o` to left pinky `a`. Hand alternation metric. |
-| 21 | `UD.o.a` | float | `-1.000 – 30.000` | Keyup-to-Keydown between opposite hands across home row. |
-| 22 | `H.a` | float | `0.001 – 3.000` | Hold time for left pinky key `a`. |
-| 23 | `DD.a.n` | float | `0.001 – 30.000` | Latency transitioning from left pinky `a` to right index `n`. |
-| 24 | `UD.a.n` | float | `-1.000 – 30.000` | Keyup-to-Keydown interval spanning bottom keyboard row. |
-| 25 | `H.n` | float | `0.001 – 3.000` | Hold time for key `n`. |
-| 26 | `DD.n.l` | float | `0.001 – 30.000` | Right-hand digraph latency from index `n` to ring `l`. |
-| 27 | `UD.n.l` | float | `-1.000 – 30.000` | Right-hand transition interval. |
-| 28 | `H.l` | float | `0.001 – 3.000` | Hold time for key `l`. |
-| 29 | `DD.l.Return` | float | `0.001 – 30.000` | Transition latency from final letter to `Return` (Enter) key. |
-| 30 | `UD.l.Return` | float | `-1.000 – 30.000` | Keyup-to-Keydown concluding typing event. |
-| 31 | `H.Return` | float | `0.001 – 3.000` | Hold duration of `Return` keypress confirming login attempt. |
+The project also incorporates input validation, experiment tracking, automated testing, Docker containerization and a GitHub Actions workflow.
 
-### Why We Allow Negative $UD$ Values (Key Rollover)
-In fluent human typing, people often press the next key *before* releasing the current key ($t_{\text{press}}(k+1) < t_{\text{release}}(k)$). This produces a negative Keyup-to-Keydown interval ($UD$). 
-In our dataset, **22,118 transitions (10.84% of all $UD$ entries) are negative**. For example, the `UD.i.e` transition has 4,811 negative values, reaching down to $-0.2358$ seconds. These are not data collection errors; they represent fluid typing habits. We explicitly allow negative $UD$ values down to $-1.0$s in our Pydantic schema.
+Scope clarification: The current web interface accepts manually entered feature values and provides genuine/impostor sample presets. It does not currently implement live keyboard-event capture or continuous authentication.
 
----
+2. How Keystroke Dynamics Works
 
-## 4. System Architecture
+The system analyzes three categories of timing measurements:
 
-```mermaid
+Feature
+
+Meaning
+
+Hold Time (H)
+
+Time between pressing and releasing a key
+
+Down-Down (DD)
+
+Time between pressing two consecutive keys
+
+Up-Down (UD)
+
+Time between releasing one key and pressing the next
+
+These measurements form a behavioral typing profile.
+
+Feature distribution
+
+Feature category
+
+Number of features
+
+Hold Time (H)
+
+11
+
+Down-Down (DD)
+
+10
+
+Up-Down (UD)
+
+10
+
+Total
+
+31
+
+The 31 features describe the timing behavior associated with the password .tie5Roanl and its Enter keypress.
+
+Handling negative Up-Down values
+
+Negative UD values can occur when a user presses the next key before releasing the previous key. This behavior is known as key rollover.
+
+The dataset contains 22,118 negative UD measurements, approximately 10.84% of all UD entries.
+
+These values represent overlapping keypresses and should not automatically be treated as invalid data.
+
+The input validation schema therefore permits negative UD values within the configured range.
+
+3. Dataset
+
+The project uses the CMU Keystroke Dynamics Benchmark.
+
+Dataset file: DSL-StrongPasswordData.csv
+
+Research reference:
+
+Killourhy, K. S., & Maxion, R. A. (2009). Comparing Anomaly-Detection Algorithms for Keystroke Dynamics. IEEE/IFIP International Conference on Dependable Systems & Networks.
+
+Read the research paper
+
+Dataset statistics
+
+Property
+
+Value
+
+Total records
+
+20,400
+
+Total columns
+
+34
+
+Subjects
+
+51
+
+Sessions per subject
+
+8
+
+Repetitions per subject
+
+400
+
+Timing features
+
+31
+
+Password
+
+.tie5Roanl
+
+Each subject completed 50 repetitions in each of eight sessions.
+
+Enrolled user
+
+Subject s002 is treated as the genuine user.
+
+All other 50 subjects are treated as impostors.
+
+Temporal evaluation protocol
+
+To evaluate the system on previously unseen typing sessions, the dataset is divided chronologically:
+
+Dataset partition
+
+Sessions
+
+Records
+
+Purpose
+
+Training
+
+1–3
+
+7,650
+
+Model training
+
+Validation
+
+4
+
+2,550
+
+Threshold calibration
+
+Holdout testing
+
+5–8
+
+10,200
+
+Final evaluation
+
+This separation helps evaluate performance under changes in typing behavior across sessions.
+
+4. System Architecture
+
+The project follows a structured machine learning workflow inspired by the Brainmentors mlops-starter reference architecture.
+
 flowchart TD
-    subgraph Data & Pipeline
-        CSV["CMU Benchmark Data<br>(DSL-StrongPasswordData.csv)"] --> SPLIT["Session Split<br>Train: Sessions 1-3 | Val: Session 4 | Test: Sessions 5-8"]
-        SPLIT --> PRE["StandardScaler (Fit on Train) + PCA(0.95)"]
-    end
+    A["CMU Keystroke Dataset"] --> B["Temporal Session Split"]
+    B --> C["Training: Sessions 1–3"]
+    B --> D["Validation: Session 4"]
+    B --> E["Holdout: Sessions 5–8"]
 
-    subgraph Experiment Tracking & Modeling
-        PRE --> MLFLOW["MLflow SQLite Store<br>(sqlite:///mlflow.db)"]
-        MLFLOW --> M1["1. Unweighted Logistic Regression (Midterm Baseline)"]
-        MLFLOW --> M2["2. Balanced Logistic Regression (EER Tuned)"]
-        MLFLOW --> M3["3. Random Forest (100 Trees, Depth 6)"]
-        MLFLOW --> M4["4. SVM with RBF Kernel"]
-        M3 --> BEST["Selected Serving Model: Random Forest<br>(model/model.joblib)"]
-    end
+    C --> F["StandardScaler"]
+    F --> G["Machine Learning Experiments"]
+    G --> H["Random Forest Classifier"]
 
-    subgraph Production Serving & API
-        BEST --> FAST["FastAPI Service (app.py)"]
-        FAST --> PYD["Pydantic Data Contract<br>(Strict Range Validation -> 422 on Invalid Input)"]
-        FAST --> UI["Web UI (static/index.html)"]
-        FAST --> LOG["Inference Logger<br>(monitoring/prediction_logs.jsonl)"]
-        LOG --> DRIFT["Drift Detector (monitoring/drift_check.py)"]
-    end
+    D --> I["Threshold Calibration"]
+    H --> J["Serialized Model"]
+    I --> K["Paired Decision Threshold"]
+    J --> L["FastAPI Application"]
+    K --> L
 
-    subgraph QA & DevOps
-        FAST --> PYTEST["Pytest Suite (tests/test_app.py - 6 Tests)"]
-        PYTEST --> DOCKER["Docker Container (python:3.11-slim)"]
-        DOCKER --> CI["GitHub Actions CI (.github/workflows/ci.yml)"]
-    end
-```
+    L --> M["Pydantic Input Validation"]
+    M --> N["Authentication Prediction"]
+    N --> O["Prediction Logging"]
+    O --> P["Drift Monitoring"]
 
----
+    L --> Q["Web Interface"]
+    L --> R["REST API"]
 
-## 5. Experiment Tracking & Results (MLflow)
+Main components
 
-All experiments were tracked in a local SQLite database (`sqlite:///mlflow.db`) under the experiment `Keystroke-Authentication`. Models were trained on Sessions 1–3, threshold-tuned on Session 4 validation data, and tested on completely unseen Sessions 5–8:
+Component
 
-| Run Name | Algorithm | Operating Threshold ($\tau$) | Accuracy | Precision | Recall | FAR | FRR | F1-Score | ROC-AUC | EER |
-|---|---|---|---|---|---|---|---|---|---|---|
-| **01_Baseline_Logistic_Regression** | Logistic Regression | 0.5000 | 97.90% | 0.0625 | 0.50% | **0.15%** | 99.50% | 0.0093 | 0.9017 | 17.00% |
-| **02_Balanced_Logistic_Regression_EER** | Balanced Logistic Regression | 0.4445 | 89.79% | 0.1315 | **75.00%** | 9.91% | **25.00%** | 0.2237 | **0.9161** | **14.44%** |
-| **03_Random_Forest_Tuned** *(Selected)* | Random Forest (100 trees) | 0.1094 | 87.12% | 0.0702 | 45.50% | 12.05% | 54.50% | 0.1217 | 0.8582 | 20.03% |
-| **04_SVM_RBF_Kernel** | Support Vector Machine (RBF) | 0.0071 | **94.57%** | **0.2154** | 67.00% | 4.88% | 33.00% | **0.3260** | 0.8223 | 22.91% |
+Responsibility
 
-### Why Did the Midterm Baseline Fail?
-In Run 1, the model showed **97.90% accuracy**, which looks great at first glance. However, its **False Rejection Rate was 99.50%**—meaning it rejected 199 out of 200 legitimate login attempts! 
+Dataset pipeline
 
-This happened because of extreme class imbalance: in test sessions 5–8, there are 200 genuine attempts and 10,000 impostor attempts (a 1:50 ratio). An unweighted classifier at threshold 0.5 learned to classify almost every attempt as an impostor, scoring high accuracy while being useless in practice.
+Loads and prepares keystroke timing data
 
-In Run 2, by using `class_weight='balanced'` and sweeping the threshold on Session 4 validation data to find the Equal Error Rate point ($\tau = 0.4445$), genuine recall jumped from 0.5% to **75.00%**, balancing security with user convenience.
+StandardScaler
 
-### Why Random Forest Was Selected for Production
+Normalizes input features
 
-We compared four experimental configurations across **three distinct algorithm families**: Linear Models (Logistic Regression, tested in both unweighted and balanced configurations), Decision Tree Ensembles (Random Forest), and Kernel Methods (Support Vector Machines with RBF kernel).
+Model training
 
-| Model Configuration | Algorithm Family | EER | ROC-AUC | FAR | FRR |
-|---|---|---:|---:|---:|---:|
-| Logistic Regression (Baseline) | Linear Model | 17.00% | 0.9017 | **0.15%** | 99.50% |
-| Balanced Logistic Regression | Linear Model | **14.44%** | **0.9161** | 9.91% | **25.00%** |
-| Random Forest *(Serving)* | Tree Ensemble | 20.03% | 0.8582 | 12.05% | 54.50% |
-| Support Vector Machine (RBF) | Kernel Method | 22.91% | 0.8223 | 4.88% | 33.00% |
+Trains and evaluates classifiers
 
-#### Selection Rationale & Performance Trade-Off:
-* **Empirical Reality:** Balanced Logistic Regression achieved the lowest EER (14.44%) and highest ROC-AUC (0.9161) on holdout test sessions, while SVM achieved the lowest False Acceptance Rate (4.88%). Random Forest was **not** the best-performing model on raw biometric error rates.
-* **Why Random Forest Was Retained:** Random Forest was chosen because it natively provides tree-based Mean Decrease in Impurity feature importances (`classifier.feature_importances_`). This directly powers our application's explainability feature, showing users the top three keystrokes that caused an authentication mismatch. It also adheres to the reference project architecture (`Brainmentors mlops-starter`).
-* **Holdout Integrity Disclosure:** Sessions 5–8 were never used for threshold calibration or hyperparameter tuning. While holdout test metrics were inspected during project review, we chose to retain Random Forest to preserve the UI explainability pipeline rather than retroactively switching to Balanced Logistic Regression based on holdout scores.
+MLflow
 
-### Production Model Calibration (Option B: Strictly Paired Pipeline)
-To ensure complete methodological consistency, the serialized serving model in `model/model.joblib` retains the exact pipeline fitted on **Sessions 1–3** paired with the threshold calibrated on **Session 4** ($\tau = 0.1094$):
-* **Why we do not refit on Sessions 1–4:** Refitting the tree ensemble on Sessions 1–4 incorporates 50 additional genuine repetitions and alters leaf probability distributions. Because Session 4 becomes part of the training set, we cannot verify that $\tau = 0.1094$ remains the true EER threshold without peeking at holdout Sessions 5–8 (which must remain strictly untouched).
-* **The Trade-Off:** The production model uses 150 genuine training repetitions instead of 200, but in return, the serialized model and its threshold are 100% mathematically paired from a legitimate out-of-sample validation step with zero extrapolation assumptions.
+Tracks experimental runs and metrics
 
----
+FastAPI
 
-## 6. How to Run the Project Locally
+Serves authentication predictions
 
-### Prerequisites
-* Python 3.11+
-* Git
+Pydantic
 
-### Setup
-```bash
-# 1. Clone the repository
-git clone <your-repo-url>
-cd AIML_Project
+Validates incoming feature values
 
-# 2. Create and activate a virtual environment
+Web interface
+
+Allows manual feature input and sample testing
+
+Monitoring
+
+Records predictions and supports drift checks
+
+Pytest
+
+Tests application behavior
+
+Docker
+
+Packages the application
+
+GitHub Actions
+
+Automates CI checks
+
+Production preprocessing: The serving Random Forest pipeline uses StandardScaler with all 31 features. It does not use PCA.
+
+5. Machine Learning Models and Experiments
+
+Four experimental configurations were evaluated:
+
+Logistic Regression
+
+Balanced Logistic Regression
+
+Random Forest
+
+Support Vector Machine with RBF kernel
+
+The experiments are tracked using MLflow with a local SQLite tracking database.
+
+Tracking URI: sqlite:///mlflow.db
+
+Experiment name: Keystroke-Authentication
+
+Experimental results
+
+The following are the reported holdout results for Sessions 5–8.
+
+Model
+
+Accuracy
+
+FAR
+
+FRR
+
+ROC-AUC
+
+EER
+
+Logistic Regression
+
+97.90%
+
+0.15%
+
+99.50%
+
+0.9017
+
+17.00%
+
+Balanced Logistic Regression
+
+89.79%
+
+9.91%
+
+25.00%
+
+0.9161
+
+14.44%
+
+Random Forest
+
+87.12%
+
+12.05%
+
+54.50%
+
+0.8582
+
+20.03%
+
+SVM (RBF)
+
+94.57%
+
+4.88%
+
+33.00%
+
+0.8223
+
+22.91%
+
+Note: Verify the Balanced Logistic Regression EER against the corresponding MLflow run before publishing these figures.
+
+Understanding the results
+
+Accuracy alone is not sufficient for evaluating an authentication system because the dataset is highly imbalanced.
+
+The holdout test set contains:
+
+200 genuine attempts
+
+10,000 impostor attempts
+
+The unweighted Logistic Regression baseline achieved 97.90% accuracy but had a 99.50% False Rejection Rate. This means it rejected nearly all genuine login attempts despite its apparently high accuracy.
+
+Balanced Logistic Regression improved genuine-user recognition by accounting for class imbalance.
+
+Why Random Forest was retained as the serving model
+
+Balanced Logistic Regression achieved the strongest reported ROC-AUC and EER among the evaluated configurations. SVM achieved the lowest reported False Acceptance Rate.
+
+Random Forest was retained as the serving model because:
+
+It provides tree-based feature importance.
+
+It supports the project's intended feature-analysis workflow.
+
+It follows the selected reference architecture.
+
+Its serialized model and calibrated threshold are retained as a paired artifact.
+
+This is an implementation and design choice, not a claim that Random Forest achieved the best performance across all metrics.
+
+6. Production Random Forest Configuration
+
+The serving model uses the following configuration:
+
+Parameter
+
+Value
+
+Algorithm
+
+Random Forest Classifier
+
+Number of estimators
+
+100
+
+Maximum depth
+
+6
+
+Class weight
+
+balanced
+
+Random state
+
+42
+
+Preprocessing
+
+StandardScaler
+
+Input features
+
+31
+
+PCA
+
+Not used
+
+Threshold calibration
+
+The model is trained using Sessions 1–3. Session 4 is used to calibrate the decision threshold.
+
+The serialized model and threshold are kept paired to preserve the relationship between the fitted model and its calibration data.
+
+The production decision threshold is approximately:
+
+0.1094101648
+
+The model is not refitted using Session 4 after threshold calibration. This preserves the original training and validation separation.
+
+Holdout performance
+
+Metric
+
+Result
+
+Accuracy
+
+87.12%
+
+False Acceptance Rate
+
+12.05%
+
+False Rejection Rate
+
+54.50%
+
+ROC-AUC
+
+0.8582
+
+EER
+
+Approximately 20.03%
+
+Confusion matrix
+
+
+
+Predicted Genuine
+
+Predicted Impostor
+
+Actual Genuine
+
+91
+
+109
+
+Actual Impostor
+
+1,205
+
+8,795
+
+These results demonstrate the trade-off between accepting legitimate users and rejecting impostors. The high false-rejection rate is an important limitation of the current serving configuration.
+
+7. Running the Project Locally
+
+Prerequisites
+
+Python 3.11 or later
+
+Git
+
+pip
+
+Clone the repository
+
+git clone https://github.com/khushik-dev/keystroke-dynamics-authentication.git
+
+cd keystroke-dynamics-authentication
+
+Create a virtual environment
+
+Windows:
+
 python -m venv venv
-# On Windows:
 venv\Scripts\activate
-# On Linux/macOS:
+
+Linux/macOS:
+
+python -m venv venv
 source venv/bin/activate
 
-# 3. Install dependencies
+Install dependencies
+
 pip install -r requirements.txt
-```
 
----
+8. Model Training and MLflow
 
-## 7. Model Training & MLflow Tracking
+Train the baseline Logistic Regression model
 
-```bash
-# Train baseline model and log metrics to MLflow
 python train.py --model_type logistic_regression
 
-# Train Balanced Logistic Regression with EER threshold calibration
+Train Balanced Logistic Regression
+
 python train.py --model_type logistic_regression_balanced --tune_threshold
 
-# Train Random Forest and serialize to model/model.joblib
+Train and save Random Forest
+
 python train.py --model_type random_forest --n_estimators 100 --max_depth 6 --tune_threshold --save_model
 
-# Launch the MLflow UI to compare all runs
+Launch MLflow
+
 mlflow ui --backend-store-uri sqlite:///mlflow.db
-# Open http://localhost:5000 in your browser
-```
 
----
+Open the MLflow interface:
 
-## 8. Starting the Web App & REST API
+http://localhost:5000
 
-```bash
-# Start FastAPI application with live reload
+Use the interface to compare recorded model experiments and their evaluation metrics.
+
+9. Web Application and REST API
+
+The application uses FastAPI to expose the trained authentication model.
+
+Start the application
+
 uvicorn app:app --reload --port 8000
-```
-* **Web UI:** Open `http://localhost:8000` to try genuine and impostor presets or enter custom timing values.
-* **Swagger API Docs:** Open `http://localhost:8000/docs` to test the API directly.
 
-### Endpoints
-* `GET /health`: Health status, model type, enrolled user, and threshold.
-* `POST /predict`: Ingests 31 timing features; returns `authenticated`, `match_score`, `threshold`, and 3 diagnostic tips.
-* `GET /api/sample/genuine`: Authentic sample of enrolled user `s002` from test sessions.
-* `GET /api/sample/impostor`: Sample from impostor `s003`.
+Access the application
 
----
+Service
 
-## 9. Automated Testing (Pytest)
+Address
 
-Run the test suite:
-```bash
+Web interface
+
+http://localhost:8000
+
+Swagger API documentation
+
+http://localhost:8000/docs
+
+Health endpoint
+
+http://localhost:8000/health
+
+API endpoints
+
+Endpoint
+
+Method
+
+Purpose
+
+/health
+
+GET
+
+Returns application and model health information
+
+/predict
+
+POST
+
+Accepts 31 timing features and returns an authentication prediction
+
+/api/sample/genuine
+
+GET
+
+Provides a genuine-user sample
+
+/api/sample/impostor
+
+GET
+
+Provides an impostor sample
+
+The prediction response includes authentication status, match score, decision threshold and diagnostic information.
+
+Input validation
+
+Pydantic validates incoming feature values against the configured data contract.
+
+Invalid or missing feature values are rejected with an HTTP 422 response.
+
+Negative UD values within the permitted range are accepted to accommodate natural key rollover.
+
+10. Automated Testing
+
+The project includes six Pytest tests.
+
+Run the tests using:
+
 pytest -v --tb=short
-```
 
-All 6 tests verify critical application rules:
-1. `test_health_endpoint`: Checks `/health` returns HTTP 200 with model information.
-2. `test_ui_index_page`: Confirms the web interface loads.
-3. `test_domain_logic_genuine_vs_impostor`: Verifies that `s002` receives a higher match score than impostor `s003` and authenticates successfully.
-4. `test_invalid_input_missing_field_returns_422`: Checks that missing features trigger HTTP 422.
-5. `test_boundary_validation_out_of_range_returns_422`: Confirms that physically impossible numbers (e.g. $H > 3.0$s) trigger HTTP 422.
-6. `test_negative_ud_rollover_accepted`: Verifies that authentic negative rollover numbers are accepted (HTTP 200).
+Test coverage
 
----
+Test
 
-## 10. Docker Container
+Purpose
 
-The production container uses `python:3.11-slim` and installs only the runtime serving requirements (`requirements-serve.txt`), keeping the image small:
+test_health_endpoint
 
-```bash
-# Build Docker image
+Checks the health endpoint
+
+test_ui_index_page
+
+Checks that the web interface loads
+
+test_domain_logic_genuine_vs_impostor
+
+Tests genuine and impostor prediction behavior
+
+test_invalid_input_missing_field_returns_422
+
+Tests missing feature validation
+
+test_boundary_validation_out_of_range_returns_422
+
+Tests out-of-range feature validation
+
+test_negative_ud_rollover_accepted
+
+Confirms valid negative UD values are accepted
+
+11. Docker Containerization
+
+The project includes a Dockerfile based on python:3.11-slim.
+
+Build the image
+
 docker build -t keystroke-auth .
 
-# Run container on port 8000
+Run the container
+
 docker run -d -p 8000:8000 --restart unless-stopped keystroke-auth
 
-# Check health
+Check application health
+
 curl http://localhost:8000/health
-```
 
----
+Docker provides a consistent environment for running the FastAPI application.
 
-## 11. Continuous Integration (GitHub Actions)
+Note: Containerization does not by itself mean the application has been deployed to a public cloud or production server.
 
-The workflow file `.github/workflows/ci.yml` runs automatically on pushes to `main`:
-1. Sets up Python 3.11 with pip caching.
-2. Installs requirements.
-3. Verifies application imports.
-4. Runs a baseline training step to check reproducibility.
-5. Executes the full Pytest test suite.
-6. Runs the data drift check script.
+12. Continuous Integration
 
----
+The project includes a GitHub Actions workflow:
 
-## 12. Data Drift Monitoring
+.github/workflows/ci.yml
 
-Production predictions are logged to `monitoring/prediction_logs.jsonl` (only timing numbers and scores, never passwords or usernames). To check for drift:
+The workflow is configured to run on pushes to the main branch.
 
-```bash
+Its checks include:
+
+Setting up Python 3.11.
+
+Installing project dependencies.
+
+Checking application imports.
+
+Running a baseline training step.
+
+Executing the Pytest suite.
+
+Running the data drift check script.
+
+This helps identify integration and testing issues during development.
+
+13. Data Drift Monitoring
+
+The project includes a drift-monitoring script:
+
 python monitoring/drift_check.py
-```
-This runs a two-sample Kolmogorov-Smirnov (KS) test comparing recent inputs against the baseline enrollment sessions (Sessions 1–4) and saves results to `monitoring/drift_report.json`.
 
-> **Note on Drift Artifact:** `monitoring/drift_report.json` is committed as a pre-computed sample snapshot demonstrating the audit structure. Running `drift_check.py` regenerates this file from current inference logs. The `DRIFT_DETECTED` state in the demonstration snapshot reflects a simulated test batch and does not represent permanent biometric degradation.
+The monitoring workflow compares recent prediction inputs against baseline data using a two-sample Kolmogorov–Smirnov (KS) test.
 
----
+Prediction records are stored in:
 
-## 13. Limitations & Future Work
+monitoring/prediction_logs.jsonl
 
-* **Keyboard Hardware:** A user's typing speed can change when moving from a laptop scissor keyboard to a mechanical desktop keyboard.
-* **Fatigue & Stress:** Typing rhythms naturally vary with fatigue, injury, or distraction.
-* **Future Extension:** We could extend this to continuous, free-text authentication (e.g., while writing an essay or email) and explore Siamese neural networks for quick enrollment without retraining.
+The drift report is generated at:
+
+monitoring/drift_report.json
+
+The committed drift report is a demonstration snapshot. Its DRIFT_DETECTED state reflects a simulated test batch and should not be interpreted as evidence of permanent biometric degradation or a live production incident.
+
+14. Limitations and Future Work
+
+Current limitations
+
+Fixed-text dependency: The system is designed around a fixed password rather than unrestricted typing.
+
+False rejection: The serving Random Forest configuration has a high holdout False Rejection Rate.
+
+Typing variation: Fatigue, stress, injury and changes in typing habits may affect keystroke timing.
+
+Hardware variation: Different keyboards can produce different timing patterns.
+
+Manual feature input: The current frontend uses manually supplied feature values and sample presets rather than live keyboard-event capture.
+
+Evaluation scope: The results are based on the CMU benchmark and should not be assumed to represent performance across all real-world users and devices.
+
+Future improvements
+
+Implement live keyboard-event capture.
+
+Support continuous and free-text authentication.
+
+Investigate Siamese neural networks and other deep learning approaches.
+
+Develop adaptive model retraining for behavioral changes.
+
+Improve the balance between False Acceptance Rate and False Rejection Rate.
+
+Evaluate performance across different keyboard hardware and real-world user populations.
+
+15. References
+
+Research reference
+
+Killourhy, K. S., & Maxion, R. A. (2009). Comparing Anomaly-Detection Algorithms for Keystroke Dynamics. IEEE/IFIP International Conference on Dependable Systems & Networks.
+
+https://doi.org/10.1109/DSN.2009.5270346
+
+Dataset
+
+Carnegie Mellon University, Keystroke Dynamics Benchmark:
+
+DSL-StrongPasswordData.csv
+
+AI Tool Disclosure: AI coding assistants were used for selected coding assistance, debugging support and documentation formatting. The project implementation, experimental results and technical explanations should be reviewed and understood by the project maintainer.
